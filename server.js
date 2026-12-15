@@ -409,9 +409,10 @@ io.on('connection',s=>{
     }
   })
 })
-server.listen(Number(process.env.PORT||3031),process.env.HOST||'127.0.0.1',()=>{
-  const port=server.address().port
-  console.log('Flick listening on port '+port)
+const host=process.env.RENDER==='true'?'0.0.0.0':(process.env.HOST||'127.0.0.1')
+server.listen(Number(process.env.PORT||3031),host,()=>{
+  const {address,port}=server.address()
+  console.log('Flick listening on '+address+' port '+port)
   if(process.platform==='win32'&&process.argv.includes('--open')){
     require('node:child_process').execFile('explorer.exe',['http://127.0.0.1:'+port+'/'])
   }
