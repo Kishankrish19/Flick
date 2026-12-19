@@ -19,8 +19,13 @@ test('password room, spectator privacy, synchronized turn, reconnect, and host t
   t.after(()=>{sockets.forEach(s=>s.disconnect());server.kill()})
   const line=await event(server.stdout,'data')
   const url='http://127.0.0.1:'+String(line).trim().split(' ').at(-1)
-  const connect=async token=>{
-    const s=io(url,{auth:{token},forceNew:true,reconnection:false,transports:['websocket']})
+  const response=await fetch(url)
+  assert.equal(response.status,200)
+  const policy=response.headers.get('content-security-policy')
+  assert.match(policy,/frame-ancestors 'self' https:\/\/crazygames\.com https:\/\/\*\.crazygames\.com capacitor:\/\/\*\.crazygames\.com/)
+  assert.ok(!policy.includes("frame-ancestors 'none'"))
+  const connect=async (token,platform='standalone')=>{
+    const s=io(url,{auth:{token,platform},forceNew:true,reconnection:false,transports:['websocket']})
     sockets.push(s)
     const [key,p]=await Promise.all([event(s,'session'),event(s,'profile')])
     return {s,key,id:p.id,send:(type,data={})=>s.emit('action',{...data,type}),wait:fn=>event(s,'room',fn)}
@@ -58,4 +63,11 @@ test('password room, spectator privacy, synchronized turn, reconnect, and host t
   const restored=await event(back,'room')
   assert.equal(restored.code,code)
   assert.deepEqual(restored.game.hand,after.game.hand)
+  const guest=await connect(undefined,'crazygames')
+  const rejected=event(guest.s,'notice')
+  guest.send('account',{login:'testplayer',pass:'testpassword',register:true})
+  assert.equal(await rejected,'Guest play is enabled on CrazyGames.')
+  guest.s.disconnect()
+  const returning=await connect(guest.key,'crazygames')
+  assert.equal(returning.id,guest.id)
 })

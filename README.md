@@ -1,5 +1,13 @@
 # Flick
 
+## CrazyGames iframe submission
+
+For Basic Launch, submit your Render HTTPS address with `?isCrazyGames=true` appended, such as `https://your-service.onrender.com/?isCrazyGames=true`.
+
+This activates guest play with a separate browser session and hides standalone registration and sign-in. CrazyGames embedding origins are also detected automatically when available. The server permits iframe embedding from CrazyGames web and app origins. Guest play still works when browser storage is unavailable, but that browser cannot retain the guest token across reloads.
+
+These changes support Basic Launch testing. SDK account linking, cloud progress, platform invites, audio muting and instant multiplayer integration remain unimplemented. Retest the deployed URL in the CrazyGames preview after deployment.
+
 Flick is an original multiplayer card game for a single Node.js server. Players use a browser. All artwork, fonts, scripts and sounds run locally.
 
 ## Start on Windows

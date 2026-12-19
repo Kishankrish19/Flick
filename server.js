@@ -21,7 +21,7 @@ const server=http.createServer((req,res)=>{
   const file=files[path],ext=file.split('.').pop()
   res.setHeader('Content-Type',({png:'image/png',woff2:'font/woff2',svg:'image/svg+xml',html:'text/html',js:'text/javascript',css:'text/css'})[ext])
   res.setHeader('X-Content-Type-Options','nosniff')
-  res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+  res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'self' https://crazygames.com https://*.crazygames.com capacitor://*.crazygames.com; base-uri 'none'")
   if(['png','woff2','svg'].includes(ext))res.setHeader('Cache-Control','public, max-age=86400')
   fs.createReadStream(__dirname+'/'+file).on('error',()=>res.writeHead(404).end()).pipe(res)
 })
@@ -229,9 +229,10 @@ io.use((s,next)=>{
   if(n>180)return next(Error('Try again in a minute'))
   const key=text(s.handshake.auth?.token,64)
   const row=key&&db.prepare('SELECT id FROM profiles WHERE token=?').get(hash(key))
-  const user=row?{p:person(row.id),key}:guest()
+  const crazygames=s.handshake.auth?.platform==='crazygames'
+  const user=row&&!(crazygames&&person(row.id).login)?{p:person(row.id),key}:guest()
   if(user.p.banned)return next(Error('Suspended'))
-  s.data=user
+  s.data={...user,crazygames}
   next()
 })
 io.on('connection',s=>{
@@ -259,6 +260,7 @@ io.on('connection',s=>{
     const no=msg=>err(s,msg)
     switch(a.type){
       case 'account':{
+        if(s.data.crazygames)return no('Guest play is enabled on CrazyGames.')
         if(r||Date.now()-authAt<2000)return no('Wait a moment and try again.')
         authAt=Date.now()
         const login=text(a.login,24).toLowerCase(),pass=text(a.pass,128)
@@ -283,6 +285,7 @@ io.on('connection',s=>{
         break
       }
       case 'logout':
+        if(s.data.crazygames)return
         if(!r){db.prepare('UPDATE profiles SET token=NULL WHERE id=?').run(id);s.emit('switch','')}
         break
       case 'edit':

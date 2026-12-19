@@ -12,9 +12,30 @@ const logo=`<span class="logo"><img src="/icon.svg" alt=""><b>FLICK</b></span>`
 const rank=p=>['Bronze','Silver','Gold','Platinum','Diamond','Master','Grandmaster'][[500,1000,2000,3500,5000,7000,Infinity].findIndex(n=>p.rp<n)]
 const modes=[['Friends','Play with Friends','Create a private room'],['Ranked','Ranked Match','Climb the ranks'],['Chaos','Chaos Mode','Unleash special cards'],['Practice','Practice','Play against bots']]
 const rules={series:'Play to 500 points',stack2:'Stack +2 cards',stack4:'Stack +4 cards',jump:'Jump in with identical cards',swap70:'7 swaps hands, 0 rotates hands',force:'Force play after drawing',until:'Draw until playable',multi:'Play identical cards together',penalty:'Missed Flick penalty',challenge:'Challenge +4 cards',teams:'Alternating teams',chaos:'Chaos cards'}
-let me,room,page='Play',modal='',noticeTimeout,settings={sound:true,music:false,vibrate:false,light:false,reduced:false,...JSON.parse(localStorage.flickSettings||'{}')}
+function crazyGamesOrigin(value){
+  try{
+    const host=new URL(value).hostname
+    return host==='crazygames.com'||host.endsWith('.crazygames.com')
+  }catch{return false}
+}
+const crazygames=new URLSearchParams(location.search).get('isCrazyGames')==='true'||
+  crazyGamesOrigin(document.referrer)||Array.from(location.ancestorOrigins||[]).some(crazyGamesOrigin)
+const tokenKey=crazygames?'flickCrazyGamesToken':'flickToken'
+const memoryStorage=new Map()
+function readStorage(key){
+  try{return localStorage.getItem(key)||memoryStorage.get(key)}catch{return memoryStorage.get(key)}
+}
+function writeStorage(key,value){
+  memoryStorage.set(key,value)
+  try{localStorage.setItem(key,value)}catch{}
+}
+function savedSettings(){
+  try{return JSON.parse(readStorage('flickSettings')||'{}')}catch{return {}}
+}
+const accountButton=()=>crazygames?'':button(me.login?'logout':'account',me.login?'Sign out':'Sign in / Register','sub')
+let me,room,page='Play',modal='',noticeTimeout,settings={sound:true,music:false,vibrate:false,light:false,reduced:false,...savedSettings()}
 let board=[],scope='Global',shop='All',invite,muted=new Set(),lastChat=0,offset=0,pending={},selectedAvatar=0,admin
-const socket=io({auth:{token:localStorage.flickToken}})
+const socket=io({auth:{token:readStorage(tokenKey),platform:crazygames?'crazygames':'standalone'}})
 const send=(type,data={})=>{if(socket.connected)socket.emit('action',{...data,type});else notify('Reconnecting…')}
 const act=(type,data={})=>{const g=room?.game;if(g)send(type,{...data,seq:g.seq,round:g.round})}
 function notify(msg){
@@ -25,7 +46,7 @@ function icons(){lucide.createIcons({attrs:{'stroke-width':2.35}})}
 function applySettings(){
   document.body.classList.toggle('light',settings.light)
   document.body.classList.toggle('reduced',settings.reduced)
-  localStorage.flickSettings=JSON.stringify(settings)
+  writeStorage('flickSettings',JSON.stringify(settings))
 }
 let audio
 function sound(f=440,d=.11,gain=.045,music=false){
@@ -40,8 +61,8 @@ function sound(f=440,d=.11,gain=.045,music=false){
 let beat=0
 setInterval(()=>{if(audio&&settings.music&&!document.hidden)sound([196,294,392,494,247,294,370,440,165,247,330,392,147,220,294,440][beat++%16],1.5,.025,true)},460)
 applySettings()
-socket.on('session',key=>{socket.auth.token=localStorage.flickToken=key;$('#offline').hidden=true})
-socket.on('switch',key=>{localStorage.flickToken=key;location.reload()})
+socket.on('session',key=>{socket.auth.token=key;writeStorage(tokenKey,key);$('#offline').hidden=true})
+socket.on('switch',key=>{writeStorage(tokenKey,key);location.reload()})
 socket.on('signed',()=>{close();notify('Profile saved to your account.')})
 socket.on('notice',notify)
 socket.on('disconnect',()=>{$('#offline').hidden=false;stopVoice(false)})
@@ -209,6 +230,7 @@ let configMode='Classic'
 function panel(title,html){overlay.innerHTML=`<div class="veil"><section class="dialog" role="dialog" aria-modal="true" aria-label="${title}"><div class="sectionTitle"><h2>${title}</h2>${icon('close','x','Close')}</div>${html}</section></div>`;icons()}
 function close(){overlay.innerHTML='';modal=''}
 function open(name){
+  if(crazygames&&name==='account')return
   modal=name
   const panels={
     join:()=>panel('Join Room',`<form id="join">${input('code','Room code','text','required id="code" maxlength="6" placeholder="6 characters"')}${input('password','Password (if required)','password','maxlength="32"')}${check('watch','Join as a spectator')}${submit('Join Room')}</form><h3>Public rooms</h3><div id="public">Loading…</div>`),
@@ -221,13 +243,13 @@ function open(name){
     help:()=>panel('How to Play',`<h3>Empty your hand first</h3><p>Match the center card by color or symbol. Tap a glowing card or drag it up to play. Tap the deck to draw. Only the new card can be played after drawing.</p>
     <h3>First to 500</h3><p>In a points match, the round winner banks the other players’ remaining cards. Numbers score face value, wilds 50, and other actions 20. Teammates share the total from opposing hands.</p><h3>Call Flick!</h3><p>With two cards left, tap Flick! before playing. If you forget, call it before another player catches you or you’ll draw two. The window closes on the next play or draw.</p>
     ${[['bolt','Bolt','Play another turn.'],['reverse','Reverse','Change direction. With two players, play again.'],['skip','Skip','Skip the next player.'],['+2','Draw two','Next player draws two and misses a turn.'],['wild','Wild','Choose a new color.'],['+4','Wild +4','Choose a color and force four draws. If you held the active color, a challenge makes you draw instead. A failed challenge adds two.'],['shield','Shield','Block the next +2 or +4.'],['mirror','Mirror','Reflect a draw attack.'],['swap','Swap','Trade hands with a player.'],['steal','Steal','Take a random card. Empty hands win immediately.'],['bomb','Bomb','Everyone else draws two.'],['freeze','Freeze','A player misses their next regular turn.'],['mystery','Mystery','Randomly trigger Shield, Bomb, Mirror, Bolt, Reverse or Skip.']].map(([v,t,d],i)=>`${i===6?'<h3>Chaos cards</h3>':''}<div class="row guide">${card({value:v,color:i===4||i===5?'wild':['red','blue','green','yellow'][i%4]})}<span>${t}<small>${d}</small></span></div>`).join('')}`),
-    settings:()=>panel('Settings',Object.entries({sound:'Sound effects',music:'Background music',vibrate:'Vibration on your turn',light:'Light theme',reduced:'Reduce motion'}).map(([k,v])=>check(k,v,settings[k],'data-setting')).join('')+(!room?`<div class="actions">${button('profile','Edit profile','sub')}${button(me.login?'logout':'account',me.login?'Sign out':'Sign in / Register','sub')}${me.admin?button('admin','Admin','sub'):''}</div>`:'')),
+    settings:()=>panel('Settings',Object.entries({sound:'Sound effects',music:'Background music',vibrate:'Vibration on your turn',light:'Light theme',reduced:'Reduce motion'}).map(([k,v])=>check(k,v,settings[k],'data-setting')).join('')+(!room?`<div class="actions">${button('profile','Edit profile','sub')}${accountButton()}${me.admin?button('admin','Admin','sub'):''}</div>`:'')),
     account:()=>panel('Account',`<p>Register to keep this guest profile, or sign in to load an existing player.</p><form id="account">${input('login','Username','text','required minlength="3" maxlength="24" pattern="[a-zA-Z0-9_]+"')}${input('pass','Password','password','required minlength="8" maxlength="128"')}<div class="actions"><button class="primary" value="register">Register</button><button class="sub" value="login">Sign in</button></div></form>`),
     profile:()=>panel('Player Profile',`<form id="edit"><div class="avatars">${Array.from({length:9},(_,i)=>button('avatar:'+i,avatars({avatar:i}),i===selectedAvatar?'selected':'',`aria-label="Avatar ${i+1}"`)).join('')}</div>${input('name','Display name','text',`required maxlength="16" value="${esc(me.name)}"`)}${submit('Save profile')}</form>
       <p>${me.login?esc(me.login):'Guest'} · ${me.id} · ${rank(me)} · ${me.rp} RP</p><div class="row">${me.games} games · ${me.wins} wins · ${me.xp} XP · ${me.streak} streak</div>
       <h3>Achievements</h3>${[['First victory',me.wins],['Hot streak',me.best>=3],['Regular',me.games>=10]].map(([t,v])=>`<div class="row">${t}${I(v?'award':'lock')}</div>`).join('')}
       <h3>Recent results</h3>${me.history.slice(0,10).map(h=>`<div class="row">${h.mode} · ${new Date(h.at).toLocaleDateString()} <b>${h.won?'Won':'Lost'}</b></div>`).join('')||'<p>Play a match to see your results.</p>'}
-      ${button(me.login?'logout':'account',me.login?'Sign out':'Sign in / Register','sub')}`),
+      ${accountButton()}`),
     missions:()=>panel('Missions',[false,true].map(w=>{const m=missions(w);return `<h3>${w?'Weekly · Win 5 matches':'Daily · Play 3 matches'}</h3><div class="row"><span>${m.count} / ${m.goal}</span>${button('claim:'+Number(w),m.done?'Claimed':`Claim ${coin}${w?150:50}`,'primary',m.done||m.count<m.goal?'disabled':'')}</div>`}).join('')),
     invite:()=>panel('Invite friends',me.people.filter(p=>me.friends.includes(p.id)).map(p=>`<div class="row">${esc(p.name)}${button('inviteTo:'+p.id,'Invite','sub')}</div>`).join('')||button('copy','Copy room link','primary')),
     log:()=>panel('Table activity',room.game.log.map(t=>`<div class="row">${esc(t)}</div>`).join('')),
