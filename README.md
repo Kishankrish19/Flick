@@ -6,9 +6,11 @@ For Basic Launch, submit your Render HTTPS address with `?isCrazyGames=true` app
 
 This activates guest play with a separate browser session and hides standalone registration and sign-in. CrazyGames embedding origins are also detected automatically when available. The server permits iframe embedding from CrazyGames web and app origins. Guest play still works when browser storage is unavailable, but that browser cannot retain the guest token across reloads.
 
-These changes support Basic Launch testing. SDK account linking, cloud progress, platform invites, audio muting and instant multiplayer integration remain unimplemented. Retest the deployed URL in the CrazyGames preview after deployment.
+CrazyGames mode loads the official SDK v3 script at runtime, initializes it, follows initial and changed chat/audio settings, and reports gameplay start/stop. Chat stays disabled until SDK settings are available and remains disabled if initialization fails. The server filters English text profanity before sharing messages and rejects matching display names. Text moderation is limited and can miss abuse. Live voice is disabled in CrazyGames mode because the filter cannot moderate audio. Standalone voice remains available.
 
-Flick is an original multiplayer card game for a single Node.js server. Players use a browser. All artwork, fonts, scripts and sounds run locally.
+A visible notice links to /privacy, which documents stored records, local storage, temporary room chat, voice, SDK use and retention limitations. SDK account linking, cloud progress, platform invites and instant multiplayer remain unimplemented. Retest the deployed URL in CrazyGames after deployment. Rematch preserves the room for ordinary private games when everyone agrees. The results-screen Lobby button leaves the room.
+
+Flick is a multiplayer card game for a single Node.js server. Players use a browser. Artwork, fonts and sounds are served by the game. CrazyGames mode additionally loads the official remote SDK.
 
 ## Start on Windows
 

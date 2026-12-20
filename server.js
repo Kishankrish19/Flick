@@ -4,11 +4,14 @@ const {randomBytes,randomInt,createHash,scrypt,timingSafeEqual}=require('node:cr
 const {DatabaseSync}=require('node:sqlite')
 const {Server}=require('socket.io')
 const game=require('./engine')
+const {hasProfanity}=require('./moderation')
 const db=new DatabaseSync(process.env.FLICK_DB||__dirname+'/flick.sqlite')
 db.exec(`CREATE TABLE IF NOT EXISTS profiles(id TEXT PRIMARY KEY, token TEXT UNIQUE, login TEXT UNIQUE, pass TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS events(room TEXT, at INTEGER, message TEXT);
 CREATE TABLE IF NOT EXISTS reports(at INTEGER, reporter TEXT, subject TEXT, reason TEXT)`)
 const files={
+  '/platform.js':'public/platform.js',
+  '/privacy':'public/privacy.html',
   '/':'public/index.html','/app.js':'public/app.js','/style.css':'public/style.css','/icon.svg':'public/icon.svg',
   '/icons.js':'node_modules/lucide/dist/umd/lucide.min.js',
   '/outfit.woff2':'node_modules/@fontsource-variable/outfit/files/outfit-latin-wght-normal.woff2',
@@ -21,7 +24,7 @@ const server=http.createServer((req,res)=>{
   const file=files[path],ext=file.split('.').pop()
   res.setHeader('Content-Type',({png:'image/png',woff2:'font/woff2',svg:'image/svg+xml',html:'text/html',js:'text/javascript',css:'text/css'})[ext])
   res.setHeader('X-Content-Type-Options','nosniff')
-  res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'self' https://crazygames.com https://*.crazygames.com capacitor://*.crazygames.com; base-uri 'none'")
+  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' https://sdk.crazygames.com; connect-src 'self' https://*.crazygames.com wss://*.crazygames.com; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'self' https://crazygames.com https://*.crazygames.com capacitor://*.crazygames.com; base-uri 'none'")
   if(['png','woff2','svg'].includes(ext))res.setHeader('Cache-Control','public, max-age=86400')
   fs.createReadStream(__dirname+'/'+file).on('error',()=>res.writeHead(404).end()).pipe(res)
 })
@@ -69,7 +72,7 @@ function update(r){
   for(const id of [...players.map(p=>p.id),...viewers]){
     const s=online.get(id)
     if(locations.get(id)!==r||!s)continue
-    s.emit('room',{...shared,watch:viewers.includes(id),game:r.g&&game.view(r.g,id),reward:r.rewards?.[id],chat:r.chat.filter(m=>!person(id).blocked.includes(m.id))})
+    s.emit('room',{...shared,watch:viewers.includes(id),game:r.g&&game.view(r.g,id),reward:r.rewards?.[id],chat:s.data.disableChat?[]:r.chat.filter(m=>!person(id).blocked.includes(m.id))})
   }
 }
 function attach(r,p,watch=false){
@@ -232,7 +235,7 @@ io.use((s,next)=>{
   const crazygames=s.handshake.auth?.platform==='crazygames'
   const user=row&&!(crazygames&&person(row.id).login)?{p:person(row.id),key}:guest()
   if(user.p.banned)return next(Error('Suspended'))
-  s.data={...user,crazygames}
+  s.data={...user,crazygames,disableChat:crazygames||s.handshake.auth?.disableChat===true}
   next()
 })
 io.on('connection',s=>{
@@ -259,6 +262,12 @@ io.on('connection',s=>{
     const r=locations.get(id),host=r?.host===id,seat=r?.players.find(m=>m.id===id)
     const no=msg=>err(s,msg)
     switch(a.type){
+      case 'chatSettings':
+        s.data.disableChat=a.disabled!==false
+        if(s.data.disableChat&&seat)seat.mic=false
+        s.emit('chatSettings',{disabled:s.data.disableChat})
+        if(r)update(r)
+        break
       case 'account':{
         if(s.data.crazygames)return no('Guest play is enabled on CrazyGames.')
         if(r||Date.now()-authAt<2000)return no('Wait a moment and try again.')
@@ -290,6 +299,7 @@ io.on('connection',s=>{
         break
       case 'edit':
         if(r)return
+        if(hasProfanity(text(a.name,16)))return no('Choose a display name without offensive language.')
         p.name=text(a.name,16)||p.name
         if(Number.isInteger(a.avatar)&&a.avatar>=0&&a.avatar<=8)p.avatar=a.avatar
         save(p);sync(id);presence(id);break
@@ -387,6 +397,8 @@ io.on('connection',s=>{
         }
         break
       case 'chat':
+        if(s.data.disableChat)return no('Chat is disabled.')
+        if(hasProfanity(text(a.message,160)))return no('Message blocked by the profanity filter.')
         if(r&&text(a.message)&&Date.now()-chatAt>480){
           chatAt=Date.now()
           r.chat.push({id,name:p.name,text:text(a.message,160),at:chatAt})
@@ -395,10 +407,13 @@ io.on('connection',s=>{
         }
         break
       case 'mic':
+        if(s.data.crazygames)return
+        if(s.data.disableChat&&a.on)return
         if(seat){seat.mic=!!a.on;update(r)}
         break
       case 'rtc':
-        if(seat?.mic&&r.players.some(v=>v.id===a.to&&v.mic)&&locations.get(a.to)===r)online.get(a.to)?.emit('rtc',{from:id,data:a.data})
+        if(s.data.crazygames||online.get(a.to)?.data.crazygames)return
+        if(!s.data.disableChat&&!online.get(a.to)?.data.disableChat&&seat?.mic&&r.players.some(v=>v.id===a.to&&v.mic)&&locations.get(a.to)===r)online.get(a.to)?.emit('rtc',{from:id,data:a.data})
         break
       case 'admin':
         if(process.env.FLICK_ADMIN!==id)return

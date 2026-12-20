@@ -49,7 +49,33 @@ function applySettings(){
   writeStorage('flickSettings',JSON.stringify(settings))
 }
 let audio
+let platformChatDisabled=crazygames,platformMuted=false
+function chatControls(voice=false){
+  if(platformChatDisabled)return ''
+  return icon('chat','message-circle','Chat')+icon('emoji','smile','Reactions')+
+    (voice&&!crazygames?icon('mic',stream?'mic':'mic-off','Voice chat',stream?'on':''):'')
+}
+function applyPlatformSettings(value){
+  platformChatDisabled=value.disableChat
+  platformMuted=value.muteAudio
+  socket.auth.disableChat=platformChatDisabled
+  if(socket.connected)send('chatSettings',{disabled:platformChatDisabled})
+  if(platformChatDisabled){
+    stopVoice()
+    if(room)room.chat=[]
+    if(['chat','emoji'].includes(modal))close()
+  }
+  if(platformMuted)audio?.suspend().catch(()=>{})
+  syncVoice()
+  if(me)render()
+}
+const platform=createFlickPlatform({
+  enabled:crazygames,onSettings:applyPlatformSettings,
+  onError:()=>{console.warn('CrazyGames settings unavailable. Chat remains disabled.')}
+})
+socket.on('connect',()=>send('chatSettings',{disabled:platformChatDisabled}))
 function sound(f=440,d=.11,gain=.045,music=false){
+  if(platformMuted)return
   if(!(music?settings.music:settings.sound)||!window.AudioContext)return
   audio??=new AudioContext()
   if(audio.state==='suspended')audio.resume().catch(()=>{})
@@ -88,6 +114,7 @@ socket.on('room',r=>{
   if(r?.phase!==prev?.phase||r?.code!==prev?.code||g?.seq!==prev?.game?.seq&&['choose','target','multi'].includes(modal))close()
   if(!r&&prev){stopVoice(false);page='Play';lastChat=0;invite=null}
   room=r
+  platform.gameplay(r?.phase==='playing'&&!r.watch)
   if(initial){
     initial=false
     const code=new URLSearchParams(location.search).get('room')
@@ -96,7 +123,7 @@ socket.on('room',r=>{
   if(!r||!prev||r.phase!==prev?.phase||g?.round!==prev?.game?.round||g?.seq!==prev?.game?.seq||r.phase!=='playing'||r.players.some((p,i)=>p.online!==prev.players[i]?.online||p.mic!==prev.players[i]?.mic))render()
   if(r){
     const msg=r.chat.at(-1)
-    if(msg&&msg.at>lastChat){
+    if(!platformChatDisabled&&msg&&msg.at>lastChat){
       lastChat=msg.at
       if(modal==='chat')refreshChat()
       else if(msg.id!==me.id&&!muted.has(msg.id))notify(msg.name+' · '+msg.text)
@@ -184,7 +211,7 @@ function table(){
   if(r.phase==='waiting')return `<div class="wrap">${top}<div class="columns"><div class="box"><h2>Room ${r.code}</h2><p>${r.isPublic?'Public':'Private'} · ${r.players.length}/${r.max} seats · ${r.viewers} watching</p>${people}
   <div class="actions">${host?button('bot',I('bot')+'Add bot','sub',r.players.length>=r.max?'disabled':''):''}${button('copy',I('copy')+'Copy link','sub')}${button('invite','Invite','sub')}</div>
   </div><div class="box"><h2>Table rules</h2><p>${r.rules.seconds}s per turn</p>${Object.entries(rules).filter(([k])=>r.rules[k]).map(([,v])=>`<div class="row">${I('check')} ${v}</div>`).join('')}
-  <div class="actions">${icon('chat','message-circle','Chat')}${host?button('start','Start game','primary big'):self?button('ready',self.ready?'Unready':'Ready','primary big'):''}</div></div></div></div>`
+  <div class="actions">${chatControls()}${host?button('start','Start game','primary big'):self?button('ready',self.ready?'Unready':'Ready','primary big'):''}</div></div></div></div>`
   if(r.phase==='over'||r.phase==='break'){
     const win=g.players.find(p=>p.id===g.winner)
     const reward=r.reward
@@ -214,7 +241,7 @@ function table(){
   ${turn&&g.drawn&&!r.rules.force?button('pass','Pass','sub'):''}
   ${player?button('call',g.called?'Called!':'FLICK!','call',g.called||!(g.missed===me.id||turn&&(n===2||r.rules.multi&&n>=2))?'disabled':''):''}</div></div>
   ${player?`<div class="handWrap"><div class="hand" style="--n:${Math.max(1,n-1)}">${g.hand.map((c,k)=>card(c,g.playable.includes(c.id),k-(n-1)/2,deal)).join('')}</div></div>`:''}
-  </div><div class="bottom">${icon('chat','message-circle','Chat')}${icon('emoji','smile','Reactions')}${self?icon('mic',stream?'mic':'mic-off','Voice chat',stream?'on':''):''}<span class="grow"></span>${I('signal',17)} ${r.players.filter(p=>p.online).length} online</div></div>`
+  </div><div class="bottom">${chatControls(!!self)}<span class="grow"></span>${I('signal',17)} ${r.players.filter(p=>p.online).length} online</div></div>`
 }
 function tick(){
   if(!room)return
@@ -230,6 +257,7 @@ let configMode='Classic'
 function panel(title,html){overlay.innerHTML=`<div class="veil"><section class="dialog" role="dialog" aria-modal="true" aria-label="${title}"><div class="sectionTitle"><h2>${title}</h2>${icon('close','x','Close')}</div>${html}</section></div>`;icons()}
 function close(){overlay.innerHTML='';modal=''}
 function open(name){
+  if(platformChatDisabled&&['chat','emoji'].includes(name))return
   if(crazygames&&name==='account')return
   modal=name
   const panels={
@@ -265,6 +293,7 @@ function open(name){
   if(name==='chat')refreshChat()
 }
 function refreshChat(){
+  if(platformChatDisabled)return
   const messages=$('#messages')
   messages.innerHTML=room.chat.filter(m=>!muted.has(m.id)).map(m=>`<p><b>${esc(m.name)}</b> ${esc(m.text)}</p>`).join('')||'<p>Say hello to the table.</p>'
   messages.scrollTop=messages.scrollHeight
@@ -287,6 +316,7 @@ function mode(k){
 }
 function action(str,el){
   const [k,v]=str.split(':')
+  if(platformChatDisabled&&['chat','emoji','say','mic'].includes(k))return
   switch(k){
     case 'close':return close()
     case 'page':page=v;if(v==='Leaderboard')showBoard();render();return
@@ -365,7 +395,7 @@ document.addEventListener('submit',e=>{
     case 'edit':send('edit',{...f,avatar:selectedAvatar});close();break
     case 'account':send('account',{...f,register:e.submitter.value==='register'});break
     case 'join':send('join',f);break
-    case 'speak':send('chat',f);form.reset();break
+    case 'speak':if(!platformChatDisabled)send('chat',f);form.reset();break
     case 'addfriend':send('social',{kind:'friend',...f});form.reset();break
     case 'config':if(f.teams&&+f.max%2&&f.mode!=='Tournament'&&f.mode!=='Team')return notify('Pick an even number of players for teams.');send('create',{mode:f.mode||configMode,max:+f.max,public:!!f.public,password:f.password,rules:{...Object.fromEntries(Object.keys(rules).map(k=>[k,!!f[k]])),seconds:+f.seconds}});break
   }
@@ -373,11 +403,12 @@ document.addEventListener('submit',e=>{
 let stream
 const peers=new Map()
 async function toggleVoice(){
+  if(platformChatDisabled||crazygames)return
   if(stream){stopVoice();render();return}
   const current=room?.code
   try{
     stream=await navigator.mediaDevices.getUserMedia({audio:true})
-    if(current!==room?.code){stopVoice(false);return}
+    if(current!==room?.code||platformChatDisabled){stopVoice(false);return}
     send('mic',{on:true});render();syncVoice()
   }catch{notify('Microphone unavailable. Voice needs permission on localhost or HTTPS.')}
 }
@@ -400,12 +431,13 @@ function peer(id){
   return connection
 }
 function syncVoice(){
+  if(platformChatDisabled){if(stream)stopVoice();return}
   if(!stream||!room)return
   for(const [id,v] of peers)if(!room.players.some(p=>p.id===id&&p.mic&&p.online)){v.pc.close();peers.delete(id)}
-  for(const p of room.players)if(p.id!==me.id&&p.mic&&p.online)peer(p.id).audio.muted=muted.has(p.id)||me.blocked.includes(p.id)
+  for(const p of room.players)if(p.id!==me.id&&p.mic&&p.online)peer(p.id).audio.muted=platformMuted||muted.has(p.id)||me.blocked.includes(p.id)
 }
 socket.on('rtc',async({from,data})=>{
-  if(!stream||!room?.players.some(p=>p.id===from&&p.mic))return
+  if(platformChatDisabled||!stream||!room?.players.some(p=>p.id===from&&p.mic))return
   const {pc,ice}=peer(from)
   try{
     if(data.desc){
@@ -416,4 +448,13 @@ socket.on('rtc',async({from,data})=>{
     else ice.push(data.ice)
   }catch{notify('Could not establish voice connection.')}
 })
+
+// The official SDK is loaded only for the CrazyGames version.
+platform.start(()=>new Promise((resolve,reject)=>{
+  const script=document.createElement('script')
+  script.src='https://sdk.crazygames.com/crazygames-sdk-v3.js'
+  script.onload=()=>window.CrazyGames?.SDK?resolve(window.CrazyGames.SDK):reject(Error('SDK unavailable'))
+  script.onerror=()=>reject(Error('SDK failed to load'))
+  document.head.appendChild(script)
+}))
 
